@@ -1,0 +1,47 @@
+"""Result model shared by every fetcher and, later, the API layer."""
+
+from __future__ import annotations
+
+import enum
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+
+class FetchStatus(str, enum.Enum):
+    """Outcome of a fetch, as seen by the caller."""
+
+    OK = "ok"
+    BLOCKED = "blocked"
+    EMPTY = "empty"
+    ERROR = "error"
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+@dataclass
+class FetchResult:
+    """What a fetcher hands back. Fetchers never raise for network or HTTP problems."""
+
+    url: str
+    status: FetchStatus
+    tier: str
+    reason: str = ""
+    final_url: str = ""
+    http_status: int | None = None
+    content_type: str = ""
+    body: str = ""
+    truncated: bool = False
+    fetched_at: str = field(default_factory=utc_now_iso)
+    elapsed_ms: int = 0
+
+    @property
+    def ok(self) -> bool:
+        return self.status is FetchStatus.OK
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["status"] = self.status.value
+        return data

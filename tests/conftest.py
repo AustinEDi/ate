@@ -1,0 +1,82 @@
+"""A tiny local HTTP server so fetcher tests never touch the real internet."""
+
+from __future__ import annotations
+
+import gzip
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+BIG = ("x" * 1000 + "\n") * 50  # about 50 KB
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args) -> None:  # keep test output quiet
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str = "text/html; charset=utf-8", **extra):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in extra.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path
+        if path == "/ok":
+            self._send(200, b"<html><body><p>hello world</p></body></html>")
+        elif path == "/echo-headers":
+            body = "\n".join(f"{k}: {v}" for k, v in self.headers.items()).encode()
+            self._send(200, body, "text/plain")
+        elif path == "/empty":
+            self._send(200, b"   \n")
+        elif path == "/gzip":
+            self._send(200, gzip.compress(b"<p>zipped</p>"), Content_Encoding="gzip")
+        elif path == "/gzip-big":
+            self._send(200, gzip.compress(BIG.encode()), Content_Encoding="gzip")
+        elif path == "/big":
+            self._send(200, BIG.encode())
+        elif path == "/br":
+            self._send(200, b"nope", Content_Encoding="br")
+        elif path == "/redirect":
+            self._send(302, b"", Location="/ok")
+        elif path == "/forbidden":
+            self._send(403, b"denied")
+        elif path == "/limited":
+            self._send(429, b"slow down", Retry_After="30")
+        elif path == "/missing":
+            self._send(404, b"nope")
+        elif path == "/boom":
+            self._send(500, b"oops")
+        elif path == "/pdf":
+            self._send(200, b"%PDF-1.4", "application/pdf")
+        elif path == "/latin1":
+            self._send(200, "café".encode("latin-1"), "text/html; charset=latin-1")
+        elif path == "/badcharset":
+            self._send(200, b"plain", "text/html; charset=nonsense")
+        elif path == "/cookie":
+            self._send(200, b"set", Set_Cookie="sid=abc123; Path=/")
+        elif path == "/needs-cookie":
+            ok = "sid=abc123" in (self.headers.get("Cookie") or "")
+            self._send(200 if ok else 403, b"cookie ok" if ok else b"no cookie")
+        elif path == "/slow":
+            threading.Event().wait(1.5)
+            self._send(200, b"late")
+        else:
+            self._send(404, b"unknown")
+
+
+@pytest.fixture(scope="session")
+def server() -> Iterator[str]:
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
