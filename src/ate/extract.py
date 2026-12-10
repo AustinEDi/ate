@@ -232,13 +232,16 @@ def _metadata(tree: Node, base_url: str) -> dict[str, str]:
             title = _WS.sub(" ", _raw_text(node)).strip()
         elif tag == "html" and not lang:
             lang = node.attrs.get("lang", "").strip()
-        elif tag == "link" and not canonical:
-            if "canonical" in node.attrs.get("rel", "").lower().split():
-                href = node.attrs.get("href", "").strip()
-                try:
-                    canonical = urljoin(base_url, href) if base_url else href
-                except ValueError:
-                    canonical = ""
+        elif (
+            tag == "link"
+            and not canonical
+            and "canonical" in node.attrs.get("rel", "").lower().split()
+        ):
+            href = node.attrs.get("href", "").strip()
+            try:
+                canonical = urljoin(base_url, href) if base_url else href
+            except ValueError:
+                canonical = ""
 
     def first(*keys: str) -> str:
         return next((meta[k] for k in keys if k in meta), "")
