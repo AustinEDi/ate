@@ -1,4 +1,4 @@
-"""Command line interface: `ate fetch <url>`."""
+"""Command line interface: `ate fetch <url>` and `ate cache stats|clear|purge`."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ import sys
 from collections.abc import Sequence
 
 from ate import __version__
+from ate.cache import Cache, CacheError, CachePolicy
 from ate.config import Config
 from ate.extract import extract_result
-from ate.fetchers import HttpFetcher
+from ate.fetchers import CachedFetcher, Fetcher, HttpFetcher
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +28,15 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.add_argument("--timeout", type=float, help="seconds before giving up")
     fetch.add_argument("--max-bytes", type=int, help="largest body to keep")
     fetch.add_argument("--user-agent", help="override the User-Agent header")
+    fresh = fetch.add_mutually_exclusive_group()
+    fresh.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
+    fresh.add_argument(
+        "--refresh", action="store_true", help="skip the cached copy and store the new one"
+    )
+    fetch.add_argument("--ttl", type=float, help="seconds a fresh page stays cached")
+
+    cache = commands.add_parser("cache", help="inspect or empty the cache")
+    cache.add_argument("action", choices=["stats", "clear", "purge"])
     return parser
 
 
@@ -35,23 +45,50 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "fetch":
         return _cmd_fetch(args)
+    if args.command == "cache":
+        return _cmd_cache(args)
     return 2  # pragma: no cover - argparse enforces a known command
 
 
-def _cmd_fetch(args: argparse.Namespace) -> int:
+def _load_config(overrides: dict[str, object]) -> Config | None:
     try:
         config = Config.from_env()
-        overrides = {
+        return dataclasses.replace(config, **{k: v for k, v in overrides.items() if v})
+    except ValueError as exc:
+        print(f"ate: {exc}", file=sys.stderr)
+        return None
+
+
+def _open_cache(config: Config) -> Cache | None:
+    try:
+        return Cache(config.cache_file, CachePolicy.from_config(config))
+    except CacheError as exc:
+        print(f"ate: cache disabled ({exc})", file=sys.stderr)
+        return None
+
+
+def _cmd_fetch(args: argparse.Namespace) -> int:
+    config = _load_config(
+        {
             "timeout": args.timeout,
             "max_bytes": args.max_bytes,
             "user_agent": args.user_agent,
+            "cache_ttl": args.ttl,
         }
-        config = dataclasses.replace(config, **{k: v for k, v in overrides.items() if v})
-    except ValueError as exc:
-        print(f"ate: {exc}", file=sys.stderr)
+    )
+    if config is None:
         return 2
 
-    result = HttpFetcher(config).fetch(args.url)
+    fetcher: Fetcher = HttpFetcher(config)
+    cache = None if args.no_cache or not config.cache_enabled else _open_cache(config)
+    if cache is not None:
+        fetcher = CachedFetcher(fetcher, cache, refresh=args.refresh)
+    try:
+        result = fetcher.fetch(args.url)
+    finally:
+        if cache is not None:
+            cache.close()
+
     page = None if args.raw else extract_result(result)
     empty_page = page is not None and not page.markdown
 
@@ -78,6 +115,31 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         if output:
             print(output)
     return 0 if result.ok and not empty_page else 1
+
+
+def _cmd_cache(args: argparse.Namespace) -> int:
+    config = _load_config({})
+    if config is None:
+        return 2
+    cache = _open_cache(config)
+    if cache is None:
+        return 1
+    try:
+        if args.action == "stats":
+            stats = cache.stats()
+            print(f"path:    {stats.path}")
+            print(f"entries: {stats.entries} ({stats.expired} expired)")
+            print(f"size:    {stats.bytes / 1e6:.2f} MB of {stats.max_bytes / 1e6:.0f} MB")
+        elif args.action == "clear":
+            print(f"removed {cache.clear()} entries")
+        else:
+            print(f"removed {cache.purge_expired()} expired entries")
+    except CacheError as exc:
+        print(f"ate: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        cache.close()
+    return 0
 
 
 def _utf8_streams() -> None:

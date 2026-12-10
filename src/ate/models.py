@@ -36,6 +36,8 @@ class FetchResult:
     truncated: bool = False
     fetched_at: str = field(default_factory=utc_now_iso)
     elapsed_ms: int = 0
+    #: When tier is "cache", the tier that originally fetched the page (e.g. "http").
+    origin_tier: str = ""
 
     @property
     def ok(self) -> bool:

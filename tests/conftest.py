@@ -12,6 +12,14 @@ import pytest
 BIG = ("x" * 1000 + "\n") * 50  # about 50 KB
 
 
+@pytest.fixture(autouse=True)
+def _isolated_cache(tmp_path, monkeypatch):
+    """Every test gets its own cache file, never the user's real one."""
+    monkeypatch.setenv("ATE_CACHE_PATH", str(tmp_path / "cache.db"))
+    for name in ("ATE_CACHE", "ATE_CACHE_TTL", "ATE_NEGATIVE_TTL", "ATE_CACHE_MAX_MB"):
+        monkeypatch.delenv(name, raising=False)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:  # keep test output quiet
         pass
