@@ -40,6 +40,20 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, gzip.compress(BIG.encode()), Content_Encoding="gzip")
         elif path == "/big":
             self._send(200, BIG.encode())
+        elif path == "/article":
+            self._send(
+                200,
+                b"<html lang='en'><head><title>Story title</title></head><body>"
+                b"<nav><a href='/home'>Home menu</a></nav>"
+                b"<main><h1>Big Heading</h1>"
+                b"<p>Body text with a <a href='/more'>link</a>.</p></main>"
+                b"<footer>Footer junk</footer><script>var x=1;</script></body></html>",
+            )
+        elif path == "/shell":
+            self._send(
+                200,
+                b"<html><body><div id='root'></div><script src='/app.js'></script></body></html>",
+            )
         elif path == "/br":
             self._send(200, b"nope", Content_Encoding="br")
         elif path == "/redirect":
