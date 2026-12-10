@@ -8,6 +8,9 @@ from ate.cache import Cache, CacheError
 from ate.fetchers.base import Fetcher
 from ate.models import FetchResult
 
+#: Results made up by Atë itself (a refusal, a backoff) describe the moment, not the page.
+NOT_CACHED_TIERS = frozenset({"governor"})
+
 
 class CachedFetcher(Fetcher):
     """Wraps any fetcher. A cache that fails is skipped, never fatal."""
@@ -29,6 +32,7 @@ class CachedFetcher(Fetcher):
                 return cached
 
         result = self._inner.fetch(url)
-        with contextlib.suppress(CacheError):
-            self._cache.put(result)
+        if result.tier not in NOT_CACHED_TIERS:
+            with contextlib.suppress(CacheError):
+                self._cache.put(result)
         return result

@@ -276,3 +276,18 @@ def test_safe_to_use_from_several_threads(tmp_path):
 def test_policy_from_config():
     policy = CachePolicy.from_config(Config(cache_ttl=12.0, negative_ttl=3.0, cache_max_bytes=999))
     assert (policy.default_ttl, policy.negative_ttl, policy.max_bytes) == (12.0, 3.0, 999)
+
+
+@pytest.mark.parametrize("http_status", [404, 410])
+def test_missing_pages_are_remembered_briefly(cache, clock, http_status):
+    missing = result(status=FetchStatus.ERROR, http_status=http_status, reason="gone")
+    assert cache.put(missing)
+    hit = cache.get("https://example.com/a")
+    assert hit is not None and hit.status is FetchStatus.ERROR and hit.http_status == http_status
+    clock.now += 11  # the short, negative lifetime
+    assert cache.get("https://example.com/a") is None
+
+
+@pytest.mark.parametrize("http_status", [500, 502, 503, None])
+def test_server_trouble_is_not_remembered(cache, http_status):
+    assert not cache.put(result(status=FetchStatus.ERROR, http_status=http_status))

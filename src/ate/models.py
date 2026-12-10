@@ -38,6 +38,8 @@ class FetchResult:
     elapsed_ms: int = 0
     #: When tier is "cache", the tier that originally fetched the page (e.g. "http").
     origin_tier: str = ""
+    #: Seconds the site asked us to wait (Retry-After), or how long we are backing off.
+    retry_after: int | None = None
 
     @property
     def ok(self) -> bool:

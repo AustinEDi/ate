@@ -11,10 +11,11 @@ pacing, APIs where they exist, and an honest `blocked` status instead of fightin
 - Step 1: package scaffold, the shared fetcher interface, the plain HTTP fetcher, a CLI.
 - Step 2: extractor. Raw HTML in, clean markdown plus metadata and links out.
 - Step 3: cache. Repeat requests are answered from a local SQLite file, not the web.
+- Step 4: governor. robots.txt, per-site pacing and back-off, and per-domain rules.
 
 Standard library only, no browser, light enough for Termux.
 
-Planned next: per-domain governor, block/empty-page detection, API layer.
+Planned next: block/empty-page detection, API layer.
 
 ## Install (Termux Debian / Linux / Windows)
 
@@ -39,6 +40,8 @@ ate fetch https://example.com --ttl 600  # keep this page fresh for 10 minutes
 ate cache stats                          # path, entries, size
 ate cache purge                          # remove expired entries
 ate cache clear                          # remove everything
+ate domains                              # show the per-domain rules in effect
+ate domains https://news.example.com/x   # ...and the rule that applies to this URL
 ```
 
 Exit code is 0 when the status is `ok` and the page has readable text, 1 otherwise
@@ -64,15 +67,18 @@ A page that is only a JavaScript shell gives empty markdown.
 
 Environment overrides: `ATE_USER_AGENT`, `ATE_TIMEOUT` (seconds), `ATE_MAX_BYTES`,
 `ATE_CACHE` (`on`/`off`), `ATE_CACHE_PATH`, `ATE_CACHE_TTL` (seconds), `ATE_NEGATIVE_TTL`
-(seconds), `ATE_CACHE_MAX_MB`.
+(seconds), `ATE_CACHE_MAX_MB`, `ATE_MIN_DELAY` (seconds, 0 allowed), `ATE_MAX_WAIT` (seconds),
+`ATE_MAX_CONCURRENCY`, `ATE_ROBOTS` (`on`/`off`), `ATE_DOMAINS_FILE`.
 
 ## Cache
 
 Every fetch goes through the cache first (`CachedFetcher` wraps any fetcher):
 
 - Successful pages stay fresh for `ATE_CACHE_TTL` (default 1 hour).
-- `blocked` and `empty` results are remembered for `ATE_NEGATIVE_TTL` (default 5 minutes),
-  so Atë does not keep asking a site that just refused it. Network errors are never cached.
+- `blocked`, `empty` and not-found (404/410) results are remembered for `ATE_NEGATIVE_TTL`
+  (default 5 minutes), so Atë does not keep asking a site that just refused it. Network
+  errors and server errors (5xx) are never cached, and neither are refusals made by Atë's
+  own governor (they describe the moment, not the page).
 - URLs are normalised for the cache key: scheme and host lower-cased, default ports,
   fragments and tracking parameters (`utm_*`, `fbclid`, `gclid`, ...) dropped.
 - The file is capped at `ATE_CACHE_MAX_MB` (default 50). Bodies are stored compressed and
@@ -82,8 +88,50 @@ Every fetch goes through the cache first (`CachedFetcher` wraps any fetcher):
   only prints a warning, and fetching carries on without a cache.
 - A cached result has `tier` = `cache` and `origin_tier` = the tier that fetched it;
   `fetched_at` is when the page was originally fetched.
-- Per-domain lifetimes are supported by `CachePolicy(domain_ttls={"example.com": 300})`
-  (covers subdomains, `0` means never cache); a config file for them comes with the governor.
+- Per-domain lifetimes come from the domain rules file (see Governor), or in code from
+  `CachePolicy(domain_ttls={"example.com": 300})` (covers subdomains, `0` means never cache).
+
+## Governor
+
+Every request that is not answered from the cache passes through the governor
+(`GovernedFetcher` wraps any fetcher). The order of checks is: domain rules, robots.txt,
+then the paced request. Anything refused comes back as `status: blocked`, `tier: governor`,
+with a `reason`, and never touches the site.
+
+- **robots.txt** is read once per site per hour (and kept in the cache between runs).
+  Parsing follows RFC 9309, including the `*` and `$` wildcards and longest-match-wins.
+  A missing file (4xx) means everything is allowed; a struggling site (429/5xx) is left
+  alone for 5 minutes; a connection failure allows the request and asks again next time.
+  Switch it off with `ATE_ROBOTS=off`, or for one site with `"robots": false` in the rules.
+- **Pacing:** one request at a time per site, `ATE_MIN_DELAY` seconds (default 1) plus up to
+  50% random jitter between requests, and a site's own `Crawl-delay` if it is longer.
+  At most `ATE_MAX_CONCURRENCY` (default 4) requests run at once across all sites.
+- **Back-off:** a `blocked` answer, a 429 or a 503 slows that site down: it honours
+  `Retry-After` (up to an hour) or backs off 5, 10, 20, ... seconds (up to 5 minutes), and
+  a good answer resets it.
+- **Never hangs:** if the wait would be longer than `ATE_MAX_WAIT` (default 30 s), or too
+  many requests are queued for one site, the caller gets `blocked` with `retry_after` set.
+  The pacing state lives in the running process, so a single `ate fetch` never waits; the
+  future API server will keep it between requests.
+
+### Domain rules
+
+Optional file, default `~/.config/ate/domains.json` (`ATE_DOMAINS_FILE` to move it):
+
+```json
+{
+  "*":            {"min_delay": 2},
+  "example.com":  {"min_delay": 5, "cache_ttl": 600},
+  "private.org":  {"blocked": true},
+  "friendly.io":  {"robots": false}
+}
+```
+
+A rule covers the domain and its subdomains; the most specific rule wins, field by field,
+and `"*"` applies to everything else. Settings: `min_delay` (seconds), `cache_ttl` (seconds,
+`0` = never cache), `blocked` (refuse every request), `robots` (`false` skips robots.txt).
+A mistake in the file is reported with its name and setting, and nothing is fetched.
+`ate domains [url]` shows what is in effect.
 
 ## Result
 
@@ -94,6 +142,7 @@ Every fetch returns a `FetchResult`:
 | `status` | `ok`, `blocked` (401/403/407/429), `empty`, or `error` |
 | `tier` | which fetcher served it (`http` for now) |
 | `reason` | why it was not `ok` |
+| `retry_after` | seconds the site asked us to wait, or how long Atë is backing off |
 | `body` | raw page text, capped at `max_bytes` (`truncated` says if it was cut) |
 | `url`, `final_url`, `http_status`, `content_type`, `fetched_at`, `elapsed_ms` | request details |
 
@@ -107,11 +156,15 @@ src/ate/
   config.py        Config (+ environment overrides)
   extract.py       HTML to markdown, metadata, links (Page)
   cache.py         SQLite cache, TTL policy, eviction
+  governor.py      per-site pacing, back-off, concurrency limit
+  robots.py        robots.txt parser (RFC 9309) and per-site checker
+  domains.py       per-domain rules file
   urls.py          URL normalisation and domain helpers
   fetchers/
     base.py        Fetcher interface (all tiers implement this)
     http.py        plain HTTP fetcher
     cached.py      cache wrapper around any fetcher
+    governed.py    rules + robots.txt + pacing wrapper around any fetcher
   cli.py           `ate fetch <url>`
 tests/             run against a local test server, no internet needed
 ```

@@ -12,12 +12,47 @@ import pytest
 BIG = ("x" * 1000 + "\n") * 50  # about 50 KB
 
 
+class ServerState:
+    """What the test server has seen, and what its robots.txt says. Reset for every test."""
+
+    def __init__(self) -> None:
+        self.hits: list[str] = []
+        self.robots: tuple[int, bytes] = (404, b"not found")
+
+    def set_robots(self, body: str, status: int = 200) -> None:
+        self.robots = (status, body.encode())
+
+    def pages(self) -> list[str]:
+        """Paths requested, without robots.txt and query strings."""
+        return [h.split("?")[0] for h in self.hits if h.split("?")[0] != "/robots.txt"]
+
+
+STATE = ServerState()
+
+
 @pytest.fixture(autouse=True)
-def _isolated_cache(tmp_path, monkeypatch):
-    """Every test gets its own cache file, never the user's real one."""
+def _isolated_state(tmp_path, monkeypatch):
+    """Every test gets its own cache and rules files, never the user's real ones."""
     monkeypatch.setenv("ATE_CACHE_PATH", str(tmp_path / "cache.db"))
-    for name in ("ATE_CACHE", "ATE_CACHE_TTL", "ATE_NEGATIVE_TTL", "ATE_CACHE_MAX_MB"):
+    monkeypatch.setenv("ATE_DOMAINS_FILE", str(tmp_path / "domains.json"))
+    names = (
+        "ATE_CACHE",
+        "ATE_CACHE_TTL",
+        "ATE_NEGATIVE_TTL",
+        "ATE_CACHE_MAX_MB",
+        "ATE_MIN_DELAY",
+        "ATE_MAX_WAIT",
+        "ATE_MAX_CONCURRENCY",
+        "ATE_ROBOTS",
+    )
+    for name in names:
         monkeypatch.delenv(name, raising=False)
+    STATE.__init__()
+
+
+@pytest.fixture
+def ctl() -> ServerState:
+    return STATE
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -34,8 +69,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:  # noqa: N802
-        path = self.path
-        if path == "/ok":
+        STATE.hits.append(self.path)
+        path = self.path.split("?")[0]
+        if path == "/robots.txt":
+            status, body = STATE.robots
+            self._send(status, body, "text/plain")
+        elif path == "/ok":
             self._send(200, b"<html><body><p>hello world</p></body></html>")
         elif path == "/echo-headers":
             body = "\n".join(f"{k}: {v}" for k, v in self.headers.items()).encode()

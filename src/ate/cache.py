@@ -23,6 +23,8 @@ from ate.urls import domain_chain, domain_of, normalize_url
 
 SCHEMA_VERSION = 1
 MEMORY = ":memory:"
+#: A missing page is remembered briefly, like a blocked one, so we do not keep asking.
+NOT_FOUND = frozenset({404, 410})
 
 _SCHEMA = """
 CREATE TABLE pages (
@@ -63,22 +65,26 @@ class CachePolicy:
     max_bytes: int = 50_000_000
 
     @classmethod
-    def from_config(cls, config: Config) -> CachePolicy:
+    def from_config(
+        cls, config: Config, domain_ttls: Mapping[str, float] | None = None
+    ) -> CachePolicy:
         return cls(
             default_ttl=config.cache_ttl,
             negative_ttl=config.negative_ttl,
+            domain_ttls=dict(domain_ttls or {}),
             max_bytes=config.cache_max_bytes,
         )
 
-    def ttl_for(self, url: str, status: FetchStatus) -> float:
-        """Seconds to keep a result with this status, 0 to not cache it at all."""
-        if status is FetchStatus.ERROR:
-            return 0.0  # network trouble is usually temporary
-        ttl = self.default_ttl if status is FetchStatus.OK else self.negative_ttl
+    def ttl_for(self, url: str, status: FetchStatus, http_status: int | None = None) -> float:
+        """Seconds to keep a result, 0 to not cache it at all."""
+        if status is FetchStatus.ERROR and http_status not in NOT_FOUND:
+            return 0.0  # network trouble and server errors are usually temporary
+        positive = status is FetchStatus.OK
+        ttl = self.default_ttl if positive else self.negative_ttl
         for domain in domain_chain(domain_of(url)):
             if domain in self.domain_ttls:
                 limit = float(self.domain_ttls[domain])
-                return min(ttl, limit) if status is not FetchStatus.OK else limit
+                return limit if positive else min(ttl, limit)
         return ttl
 
 
@@ -156,7 +162,7 @@ class Cache:
 
     def put(self, result: FetchResult) -> bool:
         """Store a result if the policy allows. Returns whether it was stored."""
-        ttl = self.policy.ttl_for(result.url, result.status)
+        ttl = self.policy.ttl_for(result.url, result.status, result.http_status)
         if ttl <= 0:
             return False
         blob = zlib.compress(result.body.encode("utf-8"), 6)

@@ -23,6 +23,16 @@ def default_cache_path(environ: Mapping[str, str] | None = None) -> Path:
     return base / "ate" / "cache.db"
 
 
+def default_domains_path(environ: Mapping[str, str] | None = None) -> Path:
+    """Where the per-domain rules file lives unless ATE_DOMAINS_FILE says otherwise."""
+    env = os.environ if environ is None else environ
+    if os.name == "nt":
+        base = Path(env.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(env.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "ate" / "domains.json"
+
+
 @dataclass(frozen=True)
 class Config:
     user_agent: str = DEFAULT_USER_AGENT
@@ -34,21 +44,38 @@ class Config:
     cache_path: str = ""
     #: Seconds a successful page stays fresh.
     cache_ttl: float = 3600.0
-    #: Seconds a blocked or empty result is remembered, so we do not hammer a site.
+    #: Seconds a blocked, empty or missing result is remembered, so we do not hammer a site.
     negative_ttl: float = 300.0
     #: Upper limit for the cache file; least recently used pages are evicted beyond it.
     cache_max_bytes: int = 50_000_000
+    #: Seconds between two requests to the same site (a little random jitter is added).
+    min_delay: float = 1.0
+    #: Longest Atë will wait or queue for one site before answering "blocked, retry later".
+    max_wait: float = 30.0
+    #: Requests in flight at once across all sites.
+    max_concurrency: int = 4
+    respect_robots: bool = True
+    #: The name Atë uses to find its rules in robots.txt.
+    robots_agent: str = "Ate"
+    #: Empty means the default location (see default_domains_path).
+    domains_file: str = ""
 
     @property
     def cache_file(self) -> Path:
         return Path(self.cache_path).expanduser() if self.cache_path else default_cache_path()
+
+    @property
+    def domains_path(self) -> Path:
+        path = self.domains_file
+        return Path(path).expanduser() if path else default_domains_path()
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Config:
         """Build a Config from ATE_* environment variables.
 
         ATE_USER_AGENT, ATE_TIMEOUT, ATE_MAX_BYTES, ATE_CACHE (on/off), ATE_CACHE_PATH,
-        ATE_CACHE_TTL, ATE_NEGATIVE_TTL (seconds) and ATE_CACHE_MAX_MB.
+        ATE_CACHE_TTL, ATE_NEGATIVE_TTL (seconds), ATE_CACHE_MAX_MB, ATE_MIN_DELAY,
+        ATE_MAX_WAIT (seconds), ATE_MAX_CONCURRENCY, ATE_ROBOTS (on/off), ATE_DOMAINS_FILE.
         """
         env = os.environ if environ is None else environ
         values: dict[str, object] = {}
@@ -65,13 +92,9 @@ class Config:
         if max_bytes:
             values["max_bytes"] = _positive(int, "ATE_MAX_BYTES", max_bytes)
 
-        switch = env.get("ATE_CACHE", "").strip().lower()
-        if switch in _TRUE:
-            values["cache_enabled"] = True
-        elif switch in _FALSE:
-            values["cache_enabled"] = False
-        elif switch:
-            raise ValueError(f"ATE_CACHE must be on or off, got {switch!r}")
+        cache_on = _switch(env, "ATE_CACHE")
+        if cache_on is not None:
+            values["cache_enabled"] = cache_on
 
         cache_path = env.get("ATE_CACHE_PATH", "").strip()
         if cache_path:
@@ -89,14 +112,56 @@ class Config:
         if max_mb:
             values["cache_max_bytes"] = int(_positive(float, "ATE_CACHE_MAX_MB", max_mb) * 1e6)
 
+        delay = env.get("ATE_MIN_DELAY", "").strip()
+        if delay:
+            values["min_delay"] = _non_negative(float, "ATE_MIN_DELAY", delay)
+
+        max_wait = env.get("ATE_MAX_WAIT", "").strip()
+        if max_wait:
+            values["max_wait"] = _positive(float, "ATE_MAX_WAIT", max_wait)
+
+        concurrency = env.get("ATE_MAX_CONCURRENCY", "").strip()
+        if concurrency:
+            values["max_concurrency"] = _positive(int, "ATE_MAX_CONCURRENCY", concurrency)
+
+        robots_on = _switch(env, "ATE_ROBOTS")
+        if robots_on is not None:
+            values["respect_robots"] = robots_on
+
+        domains_file = env.get("ATE_DOMAINS_FILE", "").strip()
+        if domains_file:
+            values["domains_file"] = domains_file
+
         return cls(**values)  # type: ignore[arg-type]
 
 
-def _positive(cast: type, name: str, raw: str):
+def _switch(env: Mapping[str, str], name: str) -> bool | None:
+    raw = env.get(name, "").strip().lower()
+    if not raw:
+        return None
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    raise ValueError(f"{name} must be on or off, got {raw!r}")
+
+
+def _number(cast: type, name: str, raw: str):
     try:
-        value = cast(raw)
+        return cast(raw)
     except ValueError:
         raise ValueError(f"{name} must be a number, got {raw!r}") from None
+
+
+def _positive(cast: type, name: str, raw: str):
+    value = _number(cast, name, raw)
     if value <= 0:
         raise ValueError(f"{name} must be greater than zero, got {raw!r}")
+    return value
+
+
+def _non_negative(cast: type, name: str, raw: str):
+    value = _number(cast, name, raw)
+    if value < 0:
+        raise ValueError(f"{name} must not be negative, got {raw!r}")
     return value

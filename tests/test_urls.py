@@ -54,4 +54,6 @@ def test_domain_chain():
     assert domain_chain("a.b.example.com") == ["a.b.example.com", "b.example.com", "example.com"]
     assert domain_chain("example.com") == ["example.com"]
     assert domain_chain("localhost") == ["localhost"]
+    assert domain_chain("127.0.0.1") == ["127.0.0.1"]
+    assert domain_chain("::1") == ["::1"]
     assert domain_chain("") == [""]

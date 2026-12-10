@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from urllib.parse import urlsplit, urlunsplit
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -54,7 +55,21 @@ def domain_of(url: str) -> str:
         return ""
 
 
+def _is_ip(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def domain_chain(host: str) -> list[str]:
-    """The host followed by its parent domains: a.b.example.com, b.example.com, example.com."""
-    labels = host.lower().strip(".").split(".")
+    """The host followed by its parent domains: a.b.example.com, b.example.com, example.com.
+
+    An IP address has no parent domains.
+    """
+    host = host.lower().strip(".")
+    if _is_ip(host):
+        return [host]
+    labels = host.split(".")
     return [".".join(labels[i:]) for i in range(max(len(labels) - 1, 1))]

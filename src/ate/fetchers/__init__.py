@@ -2,6 +2,7 @@
 
 from ate.fetchers.base import Fetcher
 from ate.fetchers.cached import CachedFetcher
+from ate.fetchers.governed import GovernedFetcher
 from ate.fetchers.http import HttpFetcher
 
-__all__ = ["CachedFetcher", "Fetcher", "HttpFetcher"]
+__all__ = ["CachedFetcher", "Fetcher", "GovernedFetcher", "HttpFetcher"]

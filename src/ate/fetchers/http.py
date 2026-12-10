@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import http.client
+import math
 import time
 import urllib.error
 import urllib.request
 import zlib
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar
 from urllib.parse import urlsplit
 
@@ -106,9 +109,9 @@ class HttpFetcher(Fetcher):
         try:
             blocked = exc.code in BLOCKED_HTTP_CODES
             reason = f"HTTP {exc.code} {exc.reason}".strip()
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            if retry_after:
-                reason += f" (retry after {retry_after})"
+            retry_header = exc.headers.get("Retry-After") if exc.headers else None
+            if retry_header:
+                reason += f" (retry after {retry_header})"
             has_type = bool(exc.headers and exc.headers.get("Content-Type"))
             content_type = exc.headers.get_content_type() if has_type else ""
             return FetchResult(
@@ -119,6 +122,7 @@ class HttpFetcher(Fetcher):
                 final_url=exc.geturl() or url,
                 http_status=exc.code,
                 content_type=content_type,
+                retry_after=_parse_retry_after(retry_header),
             )
         finally:
             exc.close()
@@ -172,6 +176,22 @@ def _build_opener(cookies: CookieJar) -> urllib.request.OpenerDirector:
     ):
         opener.add_handler(handler)
     return opener
+
+
+def _parse_retry_after(value: str | None) -> int | None:
+    """Seconds from a Retry-After header, which is either a number or an HTTP date."""
+    if not value or not value.strip():
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0, math.ceil((when - datetime.now(timezone.utc)).total_seconds()))
 
 
 def _is_text(content_type: str) -> bool:

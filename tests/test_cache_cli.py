@@ -177,13 +177,14 @@ def test_cache_stats_clear_and_purge(server, tmp_path, capsys):
     run("fetch", server + "/ok", capsys=capsys)
     code, out, _ = run("cache", "stats", capsys=capsys)
     assert code == 0
-    assert "entries: 2 (0 expired)" in out and "cache.db" in out and "MB" in out
+    # two pages, plus the site's robots.txt (a missing one is remembered briefly too)
+    assert "entries: 3 (0 expired)" in out and "cache.db" in out and "MB" in out
 
     code, out, _ = run("cache", "purge", capsys=capsys)
     assert code == 0 and "removed 0 expired" in out
 
     code, out, _ = run("cache", "clear", capsys=capsys)
-    assert code == 0 and "removed 2 entries" in out
+    assert code == 0 and "removed 3 entries" in out
     _, out, _ = run("cache", "stats", capsys=capsys)
     assert "entries: 0" in out
 

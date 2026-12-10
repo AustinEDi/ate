@@ -121,3 +121,24 @@ def test_real_gateway_errors_are_not_cached(server, cache, no_proxy):
     fetcher = CachedFetcher(HttpFetcher(Config()), cache)
     assert fetcher.fetch(server + "/boom").status is FetchStatus.ERROR
     assert fetcher.fetch(server + "/boom").tier == "http"
+
+
+def test_results_made_up_by_the_governor_are_not_cached(cache):
+    class Refusing(Fetcher):
+        name = "refusing"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def fetch(self, url: str) -> FetchResult:
+            self.calls += 1
+            return FetchResult(
+                url=url, status=FetchStatus.BLOCKED, tier="governor", reason="backing off"
+            )
+
+    inner = Refusing()
+    fetcher = CachedFetcher(inner, cache)
+    fetcher.fetch(URL)
+    again = fetcher.fetch(URL)
+    assert inner.calls == 2 and again.tier == "governor"
+    assert cache.stats().entries == 0
