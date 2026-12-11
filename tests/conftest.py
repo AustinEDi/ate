@@ -44,6 +44,7 @@ def _isolated_state(tmp_path, monkeypatch):
         "ATE_MAX_WAIT",
         "ATE_MAX_CONCURRENCY",
         "ATE_ROBOTS",
+        "ATE_DETECT",
     )
     for name in names:
         monkeypatch.delenv(name, raising=False)
@@ -101,6 +102,30 @@ class Handler(BaseHTTPRequestHandler):
                 200,
                 b"<html><body><div id='root'></div><script src='/app.js'></script></body></html>",
             )
+        elif path == "/challenge":
+            self._send(
+                200,
+                b"<html><head><title>Just a moment...</title></head><body>"
+                b"<p>Checking your browser before accessing the site.</p>"
+                b"<script src='/cdn-cgi/challenge-platform/h/b/orchestrate'></script>"
+                b"</body></html>",
+            )
+        elif path == "/denied":
+            self._send(
+                200,
+                b"<html><head><title>Access Denied</title></head><body>"
+                b"<h1>Access Denied</h1><p>You don't have permission to access this page.</p>"
+                b"</body></html>",
+            )
+        elif path == "/login":
+            self._send(
+                200,
+                b"<html><head><title>Sign in</title></head><body><h1>Sign in</h1>"
+                b"<form><input type='text' name='u'><input type='password' name='p'>"
+                b"<button>Sign in</button></form></body></html>",
+            )
+        elif path == "/blank":
+            self._send(200, b"<html><head><title>x</title></head><body></body></html>")
         elif path == "/br":
             self._send(200, b"nope", Content_Encoding="br")
         elif path == "/redirect":

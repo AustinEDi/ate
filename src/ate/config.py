@@ -55,6 +55,8 @@ class Config:
     #: Requests in flight at once across all sites.
     max_concurrency: int = 4
     respect_robots: bool = True
+    #: Look inside "ok" pages for challenge, captcha, login and empty-shell pages.
+    detect_blocks: bool = True
     #: The name Atë uses to find its rules in robots.txt.
     robots_agent: str = "Ate"
     #: Empty means the default location (see default_domains_path).
@@ -75,7 +77,8 @@ class Config:
 
         ATE_USER_AGENT, ATE_TIMEOUT, ATE_MAX_BYTES, ATE_CACHE (on/off), ATE_CACHE_PATH,
         ATE_CACHE_TTL, ATE_NEGATIVE_TTL (seconds), ATE_CACHE_MAX_MB, ATE_MIN_DELAY,
-        ATE_MAX_WAIT (seconds), ATE_MAX_CONCURRENCY, ATE_ROBOTS (on/off), ATE_DOMAINS_FILE.
+        ATE_MAX_WAIT (seconds), ATE_MAX_CONCURRENCY, ATE_ROBOTS (on/off), ATE_DETECT (on/off),
+        ATE_DOMAINS_FILE.
         """
         env = os.environ if environ is None else environ
         values: dict[str, object] = {}
@@ -127,6 +130,10 @@ class Config:
         robots_on = _switch(env, "ATE_ROBOTS")
         if robots_on is not None:
             values["respect_robots"] = robots_on
+
+        detect_on = _switch(env, "ATE_DETECT")
+        if detect_on is not None:
+            values["detect_blocks"] = detect_on
 
         domains_file = env.get("ATE_DOMAINS_FILE", "").strip()
         if domains_file:

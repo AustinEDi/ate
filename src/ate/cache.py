@@ -21,7 +21,7 @@ from ate.config import Config
 from ate.models import FetchResult, FetchStatus
 from ate.urls import domain_chain, domain_of, normalize_url
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MEMORY = ":memory:"
 #: A missing page is remembered briefly, like a blocked one, so we do not keep asking.
 NOT_FOUND = frozenset({404, 410})
@@ -33,6 +33,7 @@ CREATE TABLE pages (
     status      TEXT NOT NULL,
     tier        TEXT NOT NULL,
     reason      TEXT NOT NULL,
+    kind        TEXT NOT NULL DEFAULT '',
     final_url   TEXT NOT NULL,
     http_status INTEGER,
     content_type TEXT NOT NULL,
@@ -121,14 +122,14 @@ class Cache:
         now = self._clock()
         with self._db() as db:
             row = db.execute(
-                "SELECT status, tier, reason, final_url, http_status, content_type, body,"
+                "SELECT status, tier, reason, kind, final_url, http_status, content_type, body,"
                 " truncated, fetched_at, expires_at FROM pages WHERE key = ?",
                 (key,),
             ).fetchone()
             if row is None:
                 self.misses += 1
                 return None
-            (status, tier, reason, final_url, http_status, content_type, blob, truncated,
+            (status, tier, reason, kind, final_url, http_status, content_type, blob, truncated,
              fetched_at, expires_at) = row  # fmt: skip
             if expires_at <= now:
                 db.execute("DELETE FROM pages WHERE key = ?", (key,))
@@ -150,6 +151,7 @@ class Cache:
             status=result_status,
             tier="cache",
             reason=reason,
+            kind=kind,
             final_url=final_url,
             http_status=http_status,
             content_type=content_type,
@@ -175,6 +177,7 @@ class Cache:
             result.status.value,
             result.origin_tier or result.tier,
             result.reason,
+            result.kind,
             result.final_url,
             result.http_status,
             result.content_type,
@@ -190,9 +193,9 @@ class Cache:
             db.execute("BEGIN IMMEDIATE")
             try:
                 db.execute(
-                    "INSERT OR REPLACE INTO pages (key, url, status, tier, reason, final_url,"
+                    "INSERT OR REPLACE INTO pages (key, url, status, tier, reason, kind, final_url,"
                     " http_status, content_type, body, truncated, fetched_at, stored_at,"
-                    " expires_at, last_access, size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " expires_at, last_access, size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     row,
                 )
                 self._evict(db, now)

@@ -19,6 +19,8 @@ from ate.config import Config
 from ate.models import FetchResult, FetchStatus
 
 THROTTLE_STATUSES = frozenset({429, 503})
+#: A login wall is not the site pushing back, so it does not slow us down.
+NO_BACKOFF_KINDS = frozenset({"login"})
 #: A site may ask for a long pause with Retry-After; we honour it up to this many seconds.
 RETRY_AFTER_CAP = 3600.0
 TIER = "governor"
@@ -86,12 +88,14 @@ class Governor:
         """Run call() when this domain is due; otherwise wait, or refuse if that is too long."""
         state = self._domain(domain)
         if not state.lock.acquire(timeout=self.max_wait):
-            return self._refusal(url, f"too many requests queued for {domain}, try again later")
+            reason = f"too many requests queued for {domain}, try again later"
+            return self._refusal(url, reason, "busy")
         try:
             wait = state.next_allowed - self._clock()
             if wait > self.max_wait:
                 seconds = math.ceil(wait)
-                return self._refusal(url, f"backing off {domain}, retry in {seconds}s", seconds)
+                reason = f"backing off {domain}, retry in {seconds}s"
+                return self._refusal(url, reason, "backoff", seconds)
             if wait > 0:
                 self._sleep(wait)
             with self._slots:
@@ -112,9 +116,8 @@ class Governor:
     def _delay_after(self, state: _Domain, result: FetchResult, min_delay: float | None) -> float:
         base = self.min_delay if min_delay is None else min_delay
         normal = base * (1 + self.jitter * self._rand())
-        pushed_back = (
-            result.status is FetchStatus.BLOCKED or result.http_status in THROTTLE_STATUSES
-        )
+        refused = result.status is FetchStatus.BLOCKED and result.kind not in NO_BACKOFF_KINDS
+        pushed_back = refused or result.http_status in THROTTLE_STATUSES
         if not pushed_back:
             state.failures = 0
             return normal
@@ -126,11 +129,12 @@ class Governor:
         return max(normal, backoff)
 
     @staticmethod
-    def _refusal(url: str, reason: str, retry_after: int | None = None) -> FetchResult:
+    def _refusal(url: str, reason: str, kind: str, retry_after: int | None = None) -> FetchResult:
         return FetchResult(
             url=url,
             status=FetchStatus.BLOCKED,
             tier=TIER,
             reason=reason,
+            kind=kind,
             retry_after=retry_after,
         )

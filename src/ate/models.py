@@ -40,6 +40,10 @@ class FetchResult:
     origin_tier: str = ""
     #: Seconds the site asked us to wait (Retry-After), or how long we are backing off.
     retry_after: int | None = None
+    #: A short machine-readable reason for a status other than ok, for example
+    #: "challenge", "captcha", "denied", "login", "javascript", "empty", "rate_limited",
+    #: "forbidden", "robots", "rules" or "backoff". Empty when there is nothing to add.
+    kind: str = ""
 
     @property
     def ok(self) -> bool:

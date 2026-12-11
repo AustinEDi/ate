@@ -12,10 +12,12 @@ pacing, APIs where they exist, and an honest `blocked` status instead of fightin
 - Step 2: extractor. Raw HTML in, clean markdown plus metadata and links out.
 - Step 3: cache. Repeat requests are answered from a local SQLite file, not the web.
 - Step 4: governor. robots.txt, per-site pacing and back-off, and per-domain rules.
+- Step 5: block detection. Challenge pages, captchas, access-denied and login walls, and
+  empty JavaScript shells are reported as such instead of being passed off as content.
 
 Standard library only, no browser, light enough for Termux.
 
-Planned next: block/empty-page detection, API layer.
+Planned next: API layer.
 
 ## Install (Termux Debian / Linux / Windows)
 
@@ -68,7 +70,7 @@ A page that is only a JavaScript shell gives empty markdown.
 Environment overrides: `ATE_USER_AGENT`, `ATE_TIMEOUT` (seconds), `ATE_MAX_BYTES`,
 `ATE_CACHE` (`on`/`off`), `ATE_CACHE_PATH`, `ATE_CACHE_TTL` (seconds), `ATE_NEGATIVE_TTL`
 (seconds), `ATE_CACHE_MAX_MB`, `ATE_MIN_DELAY` (seconds, 0 allowed), `ATE_MAX_WAIT` (seconds),
-`ATE_MAX_CONCURRENCY`, `ATE_ROBOTS` (`on`/`off`), `ATE_DOMAINS_FILE`.
+`ATE_MAX_CONCURRENCY`, `ATE_ROBOTS` (`on`/`off`), `ATE_DETECT` (`on`/`off`), `ATE_DOMAINS_FILE`.
 
 ## Cache
 
@@ -133,7 +135,33 @@ and `"*"` applies to everything else. Settings: `min_delay` (seconds), `cache_tt
 A mistake in the file is reported with its name and setting, and nothing is fetched.
 `ate domains [url]` shows what is in effect.
 
+## Block detection
+
+Many sites answer a bot with HTTP 200 and a page that says "just a moment" or "verify you
+are human". Atë looks at every successful HTML page and reports what it really is:
+
+| `kind` | status | meaning |
+| --- | --- | --- |
+| `challenge` | blocked | bot-check page (Cloudflare, Imperva, PerimeterX, DataDome, Akamai, ...) |
+| `captcha` | blocked | a captcha wall |
+| `denied` | blocked | "Access denied" / "403 Forbidden" served as a normal page |
+| `login` | blocked | a login form instead of the content |
+| `javascript` | empty | a shell that needs JavaScript to show anything |
+| `empty` | empty | no readable text |
+
+Detection only fires on short pages (a long article that mentions a captcha is content),
+and the body is kept so you can inspect it. Challenge, captcha and denied pages make the
+governor back off from that site; a login wall does not. Atë does not try to solve or get
+around any of these: it reports them honestly. Turn detection off with `ATE_DETECT=off` or
+`ate fetch --no-detect`.
+
+`kind` is also set for other non-ok results: `rate_limited`, `forbidden`, `auth`,
+`proxy_auth`, `robots`, `rules`, `busy`, `backoff`.
+
+The cache format changed in this step; an older cache file is rebuilt automatically.
+
 ## Result
+
 
 Every fetch returns a `FetchResult`:
 
@@ -142,6 +170,7 @@ Every fetch returns a `FetchResult`:
 | `status` | `ok`, `blocked` (401/403/407/429), `empty`, or `error` |
 | `tier` | which fetcher served it (`http` for now) |
 | `reason` | why it was not `ok` |
+| `kind` | short machine-readable reason (see Block detection) |
 | `retry_after` | seconds the site asked us to wait, or how long Atë is backing off |
 | `body` | raw page text, capped at `max_bytes` (`truncated` says if it was cut) |
 | `url`, `final_url`, `http_status`, `content_type`, `fetched_at`, `elapsed_ms` | request details |
@@ -159,11 +188,13 @@ src/ate/
   governor.py      per-site pacing, back-off, concurrency limit
   robots.py        robots.txt parser (RFC 9309) and per-site checker
   domains.py       per-domain rules file
+  detect.py        block-page and empty-page classifier
   urls.py          URL normalisation and domain helpers
   fetchers/
     base.py        Fetcher interface (all tiers implement this)
     http.py        plain HTTP fetcher
     cached.py      cache wrapper around any fetcher
+    checked.py     block/empty detection wrapper around any fetcher
     governed.py    rules + robots.txt + pacing wrapper around any fetcher
   cli.py           `ate fetch <url>`
 tests/             run against a local test server, no internet needed

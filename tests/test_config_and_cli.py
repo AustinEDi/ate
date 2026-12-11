@@ -89,7 +89,7 @@ def test_cli_javascript_shell_exits_1_with_hint(server, capsys):
     code = main(["fetch", server + "/shell"])
     out = capsys.readouterr()
     assert code == 1
-    assert out.out == "" and "no readable text" in out.err
+    assert out.out == "" and "kind=javascript" in out.err
 
 
 def test_cli_blocked_exit_code(server, capsys):
@@ -114,3 +114,9 @@ def test_cli_bad_env_is_clean_error(server, monkeypatch, capsys):
 def test_cli_requires_command():
     with pytest.raises(SystemExit):
         main([])
+
+
+def test_detect_blocks_default_and_env(monkeypatch):
+    assert Config.from_env().detect_blocks is True
+    monkeypatch.setenv("ATE_DETECT", "off")
+    assert Config.from_env().detect_blocks is False

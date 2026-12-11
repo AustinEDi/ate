@@ -2,15 +2,16 @@
 
 from ate.cache import Cache, CacheError, CachePolicy, CacheStats
 from ate.config import Config
+from ate.detect import Verdict, classify
 from ate.domains import DomainRule, DomainRules, load_rules, parse_rules
 from ate.extract import Link, Page, extract, extract_result
-from ate.fetchers import CachedFetcher, Fetcher, GovernedFetcher, HttpFetcher
+from ate.fetchers import CachedFetcher, CheckedFetcher, Fetcher, GovernedFetcher, HttpFetcher
 from ate.governor import Governor
 from ate.models import FetchResult, FetchStatus
 from ate.robots import RobotsChecker, RobotsDecision
 from ate.urls import domain_of, normalize_url
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Cache",
@@ -18,6 +19,7 @@ __all__ = [
     "CachePolicy",
     "CacheStats",
     "CachedFetcher",
+    "CheckedFetcher",
     "Config",
     "DomainRule",
     "DomainRules",
@@ -29,9 +31,11 @@ __all__ = [
     "HttpFetcher",
     "Link",
     "Page",
+    "Verdict",
     "RobotsChecker",
     "RobotsDecision",
     "__version__",
+    "classify",
     "domain_of",
     "extract",
     "extract_result",

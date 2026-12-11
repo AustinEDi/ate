@@ -14,7 +14,7 @@ from ate.cache import Cache, CacheError, CachePolicy
 from ate.config import Config
 from ate.domains import DomainRule, DomainRules, load_rules
 from ate.extract import extract_result
-from ate.fetchers import CachedFetcher, Fetcher, GovernedFetcher, HttpFetcher
+from ate.fetchers import CachedFetcher, CheckedFetcher, Fetcher, GovernedFetcher, HttpFetcher
 from ate.governor import Governor
 from ate.robots import RobotsChecker
 
@@ -35,6 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     fresh.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
     fresh.add_argument(
         "--refresh", action="store_true", help="skip the cached copy and store the new one"
+    )
+    fetch.add_argument(
+        "--no-detect", action="store_true", help="do not look for block pages and empty shells"
     )
     fetch.add_argument("--ttl", type=float, help="seconds a fresh page stays cached")
 
@@ -87,14 +90,15 @@ def _open_cache(config: Config, rules: DomainRules | None = None) -> Cache | Non
 def _build_fetcher(
     config: Config, rules: DomainRules, cache: Cache | None, *, refresh: bool
 ) -> Fetcher:
-    """cache -> governor (rules, robots.txt, pacing) -> HTTP."""
+    """cache -> governor (rules, robots.txt, pacing) -> block detection -> HTTP."""
     http = HttpFetcher(config)
     robots = None
     if config.respect_robots:
         # robots.txt goes through the cache too, so it is not re-downloaded on every run
         source: Fetcher = CachedFetcher(http, cache) if cache is not None else http
         robots = RobotsChecker(source, agent=config.robots_agent)
-    fetcher: Fetcher = GovernedFetcher(http, Governor.from_config(config), rules, robots)
+    inner: Fetcher = CheckedFetcher(http) if config.detect_blocks else http
+    fetcher: Fetcher = GovernedFetcher(inner, Governor.from_config(config), rules, robots)
     if cache is not None:
         fetcher = CachedFetcher(fetcher, cache, refresh=refresh)
     return fetcher
@@ -111,6 +115,8 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
     )
     if config is None:
         return 2
+    if args.no_detect:
+        config = dataclasses.replace(config, detect_blocks=False)
     rules = _load_rules(config)
     if rules is None:
         return 2
@@ -134,6 +140,8 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         print(json.dumps(data, indent=2, ensure_ascii=False))
     else:
         summary = f"status={result.status.value} tier={result.tier} http={result.http_status}"
+        if result.kind:
+            summary += f" kind={result.kind}"
         if result.reason:
             summary += f" reason={result.reason}"
         if page is not None:

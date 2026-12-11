@@ -25,7 +25,8 @@ TEXT_CONTENT_TYPES = frozenset(
         "application/javascript",
     }
 )
-BLOCKED_HTTP_CODES = frozenset({401, 403, 407, 429})
+BLOCKED_KINDS = {401: "auth", 403: "forbidden", 407: "proxy_auth", 429: "rate_limited"}
+BLOCKED_HTTP_CODES = frozenset(BLOCKED_KINDS)
 _CHUNK = 64 * 1024
 
 
@@ -98,6 +99,7 @@ class HttpFetcher(Fetcher):
             status=FetchStatus.OK if has_content else FetchStatus.EMPTY,
             tier=self.name,
             reason="" if has_content else "empty body",
+            kind="" if has_content else "empty",
             final_url=final_url,
             http_status=response.status,
             content_type=content_type,
@@ -119,6 +121,7 @@ class HttpFetcher(Fetcher):
                 status=FetchStatus.BLOCKED if blocked else FetchStatus.ERROR,
                 tier=self.name,
                 reason=reason,
+                kind=BLOCKED_KINDS.get(exc.code, ""),
                 final_url=exc.geturl() or url,
                 http_status=exc.code,
                 content_type=content_type,

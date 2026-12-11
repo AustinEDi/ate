@@ -291,3 +291,32 @@ def test_missing_pages_are_remembered_briefly(cache, clock, http_status):
 @pytest.mark.parametrize("http_status", [500, 502, 503, None])
 def test_server_trouble_is_not_remembered(cache, http_status):
     assert not cache.put(result(status=FetchStatus.ERROR, http_status=http_status))
+
+
+def test_version_1_database_is_rebuilt(tmp_path):
+    path = tmp_path / "c.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE pages (key TEXT PRIMARY KEY, reason TEXT)")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    conn.close()
+    with Cache(path) as c:
+        assert c.put(result())
+        assert c.get("https://example.com/a") is not None
+
+
+def test_kind_round_trips(tmp_path):
+    blocked = FetchResult(
+        url="https://example.com/b",
+        status=FetchStatus.BLOCKED,
+        tier="http",
+        reason="bot check",
+        kind="challenge",
+        http_status=200,
+        content_type="text/html",
+        body="<html>Just a moment</html>",
+    )
+    with Cache(tmp_path / "c.db") as c:
+        assert c.put(blocked)
+        hit = c.get("https://example.com/b")
+    assert hit is not None and hit.kind == "challenge" and hit.status is FetchStatus.BLOCKED
