@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (compatible; Ate/0.1)"
@@ -57,6 +57,10 @@ class Config:
     respect_robots: bool = True
     #: Look inside "ok" pages for challenge, captcha, login and empty-shell pages.
     detect_blocks: bool = True
+    #: `ate serve` refuses loopback, private and link-local targets unless this is on.
+    allow_private: bool = False
+    #: Bearer token the API requires. Empty means no authentication (loopback only).
+    api_token: str = field(default="", repr=False)
     #: The name Atë uses to find its rules in robots.txt.
     robots_agent: str = "Ate"
     #: Empty means the default location (see default_domains_path).
@@ -78,7 +82,7 @@ class Config:
         ATE_USER_AGENT, ATE_TIMEOUT, ATE_MAX_BYTES, ATE_CACHE (on/off), ATE_CACHE_PATH,
         ATE_CACHE_TTL, ATE_NEGATIVE_TTL (seconds), ATE_CACHE_MAX_MB, ATE_MIN_DELAY,
         ATE_MAX_WAIT (seconds), ATE_MAX_CONCURRENCY, ATE_ROBOTS (on/off), ATE_DETECT (on/off),
-        ATE_DOMAINS_FILE.
+        ATE_ALLOW_PRIVATE (on/off), ATE_API_TOKEN, ATE_DOMAINS_FILE.
         """
         env = os.environ if environ is None else environ
         values: dict[str, object] = {}
@@ -134,6 +138,14 @@ class Config:
         detect_on = _switch(env, "ATE_DETECT")
         if detect_on is not None:
             values["detect_blocks"] = detect_on
+
+        private_ok = _switch(env, "ATE_ALLOW_PRIVATE")
+        if private_ok is not None:
+            values["allow_private"] = private_ok
+
+        token = env.get("ATE_API_TOKEN", "").strip()
+        if token:
+            values["api_token"] = token
 
         domains_file = env.get("ATE_DOMAINS_FILE", "").strip()
         if domains_file:

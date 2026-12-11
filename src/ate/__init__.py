@@ -11,7 +11,7 @@ from ate.models import FetchResult, FetchStatus
 from ate.robots import RobotsChecker, RobotsDecision
 from ate.urls import domain_of, normalize_url
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "Cache",

@@ -12,12 +12,13 @@ pacing, APIs where they exist, and an honest `blocked` status instead of fightin
 - Step 2: extractor. Raw HTML in, clean markdown plus metadata and links out.
 - Step 3: cache. Repeat requests are answered from a local SQLite file, not the web.
 - Step 4: governor. robots.txt, per-site pacing and back-off, and per-domain rules.
+- Step 6: HTTP API (`ate serve`) so Claude, a local LLM or any script can fetch through Atë.
 - Step 5: block detection. Challenge pages, captchas, access-denied and login walls, and
   empty JavaScript shells are reported as such instead of being passed off as content.
 
 Standard library only, no browser, light enough for Termux.
 
-Planned next: API layer.
+Planned next: MCP wrapper, browser fetcher on a Linux machine.
 
 ## Install (Termux Debian / Linux / Windows)
 
@@ -70,7 +71,8 @@ A page that is only a JavaScript shell gives empty markdown.
 Environment overrides: `ATE_USER_AGENT`, `ATE_TIMEOUT` (seconds), `ATE_MAX_BYTES`,
 `ATE_CACHE` (`on`/`off`), `ATE_CACHE_PATH`, `ATE_CACHE_TTL` (seconds), `ATE_NEGATIVE_TTL`
 (seconds), `ATE_CACHE_MAX_MB`, `ATE_MIN_DELAY` (seconds, 0 allowed), `ATE_MAX_WAIT` (seconds),
-`ATE_MAX_CONCURRENCY`, `ATE_ROBOTS` (`on`/`off`), `ATE_DETECT` (`on`/`off`), `ATE_DOMAINS_FILE`.
+`ATE_MAX_CONCURRENCY`, `ATE_ROBOTS` (`on`/`off`), `ATE_DETECT` (`on`/`off`), `ATE_ALLOW_PRIVATE` (`on`/`off`, API only), `ATE_API_TOKEN`,
+`ATE_DOMAINS_FILE`.
 
 ## Cache
 
@@ -135,6 +137,39 @@ and `"*"` applies to everything else. Settings: `min_delay` (seconds), `cache_tt
 A mistake in the file is reported with its name and setting, and nothing is fetched.
 `ate domains [url]` shows what is in effect.
 
+## HTTP API
+
+```
+ate serve                     # http://127.0.0.1:8787
+export ATE_API_TOKEN=...      # required to listen beyond this machine
+ate serve --host 0.0.0.0 --port 8787
+```
+
+| call | what it does |
+| --- | --- |
+| `GET /health` | liveness and version, no token needed |
+| `GET /fetch?url=...&raw=1&refresh=1&max_chars=N` | fetch one page |
+| `POST /fetch` with `{"url": "...", "raw": false, "refresh": false, "max_chars": 0}` | same, as JSON |
+| `GET /stats` | cache numbers |
+
+`/fetch` answers with the same JSON as `ate fetch --json`, plus `markdown_truncated`. A fetch
+that finished is always HTTP 200: read `status` and `kind` in the JSON (`ok`, `blocked`,
+`empty`, `error`). HTTP errors mean a bad call: 400, 401 (token), 404, 405, 411/413, 503
+(more than 32 requests in flight; retry).
+
+```
+curl -H "Authorization: Bearer $ATE_API_TOKEN" \
+  "http://127.0.0.1:8787/fetch?url=https://example.com/&max_chars=4000"
+```
+
+Safety: it listens on 127.0.0.1 by default and refuses to listen elsewhere without a token.
+Because a fetch service can be pointed at your own network, requests to loopback, private,
+link-local and other non-public addresses (also via redirects, and also for pages already in
+the cache) come back as `blocked`, `kind=private`. `--allow-private` or `ATE_ALLOW_PRIVATE=on`
+lifts that. The name is resolved by the check and again by the HTTP client, so keep the API
+on a network you trust. The server keeps pacing state, so one site is never hit faster than
+its delay however many callers there are.
+
 ## Block detection
 
 Many sites answer a bot with HTTP 200 and a page that says "just a moment" or "verify you
@@ -156,7 +191,7 @@ around any of these: it reports them honestly. Turn detection off with `ATE_DETE
 `ate fetch --no-detect`.
 
 `kind` is also set for other non-ok results: `rate_limited`, `forbidden`, `auth`,
-`proxy_auth`, `robots`, `rules`, `busy`, `backoff`.
+`proxy_auth`, `robots`, `rules`, `busy`, `backoff`, `private`.
 
 The cache format changed in this step; an older cache file is rebuilt automatically.
 
@@ -188,6 +223,9 @@ src/ate/
   governor.py      per-site pacing, back-off, concurrency limit
   robots.py        robots.txt parser (RFC 9309) and per-site checker
   domains.py       per-domain rules file
+  api.py           HTTP API server
+  stack.py         builds the fetcher chain for the CLI and API
+  netguard.py      refuses non-public addresses for the API
   detect.py        block-page and empty-page classifier
   urls.py          URL normalisation and domain helpers
   fetchers/

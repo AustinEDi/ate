@@ -46,6 +46,8 @@ def _isolated_state(tmp_path, monkeypatch):
         "ATE_MAX_CONCURRENCY",
         "ATE_ROBOTS",
         "ATE_DETECT",
+        "ATE_ALLOW_PRIVATE",
+        "ATE_API_TOKEN",
     )
     for name in names:
         monkeypatch.delenv(name, raising=False)

@@ -6,8 +6,10 @@ import http.client
 import math
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.cookiejar import CookieJar
@@ -34,15 +36,28 @@ class UnsupportedEncodingError(ValueError):
     """The server used a content encoding Atë does not handle."""
 
 
+class TargetRefusedError(Exception):
+    """The URL (or a redirect target) failed the caller's address check."""
+
+
 class HttpFetcher(Fetcher):
-    """Fetches a page with a plain HTTP request and keeps cookies between calls."""
+    """Fetches a page with a plain HTTP request and keeps cookies between calls.
+
+    `url_check` is called with the URL and with every redirect target; it returns a reason
+    to refuse the request or None to allow it.
+    """
 
     name = "http"
 
-    def __init__(self, config: Config | None = None) -> None:
+    def __init__(
+        self,
+        config: Config | None = None,
+        url_check: Callable[[str], str | None] | None = None,
+    ) -> None:
         self._config = config or Config()
         self._cookies = CookieJar()
-        self._opener = _build_opener(self._cookies)
+        self._url_check = url_check
+        self._opener = _build_opener(self._cookies, url_check)
 
     def fetch(self, url: str) -> FetchResult:
         started = time.monotonic()
@@ -55,9 +70,21 @@ class HttpFetcher(Fetcher):
             parts = urlsplit(url)
             if parts.scheme not in ("http", "https") or not parts.netloc:
                 return self._failure(url, "unsupported or invalid URL (need http:// or https://)")
+            if self._url_check is not None:
+                refusal = self._url_check(url)
+                if refusal:
+                    raise TargetRefusedError(refusal)
             request = urllib.request.Request(url, headers=self._headers())
             with self._opener.open(request, timeout=self._config.timeout) as response:
                 return self._from_response(url, response)
+        except TargetRefusedError as exc:
+            return FetchResult(
+                url=url,
+                status=FetchStatus.BLOCKED,
+                tier=self.name,
+                reason=str(exc),
+                kind="private",
+            )
         except urllib.error.HTTPError as exc:
             return self._from_http_error(url, exc)
         except urllib.error.URLError as exc:
@@ -165,14 +192,28 @@ class HttpFetcher(Fetcher):
         return bytes(out), truncated
 
 
-def _build_opener(cookies: CookieJar) -> urllib.request.OpenerDirector:
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    def __init__(self, url_check: Callable[[str], str | None] | None) -> None:
+        self._url_check = url_check
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        if self._url_check is not None:
+            refusal = self._url_check(urllib.parse.urljoin(req.full_url, newurl))
+            if refusal:
+                raise TargetRefusedError(f"redirect refused: {refusal}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _build_opener(
+    cookies: CookieJar, url_check: Callable[[str], str | None] | None = None
+) -> urllib.request.OpenerDirector:
     """An opener limited to http(s): no ftp:// or file:// via redirects."""
     opener = urllib.request.OpenerDirector()
     for handler in (
         urllib.request.ProxyHandler(),
         urllib.request.HTTPHandler(),
         urllib.request.HTTPSHandler(),
-        urllib.request.HTTPRedirectHandler(),
+        _CheckedRedirects(url_check),
         urllib.request.HTTPCookieProcessor(cookies),
         urllib.request.HTTPDefaultErrorHandler(),
         urllib.request.HTTPErrorProcessor(),

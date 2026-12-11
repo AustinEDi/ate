@@ -1,4 +1,4 @@
-"""Command line interface: `ate fetch`, `ate cache stats|clear|purge`, `ate domains`."""
+"""Command line interface: fetch, serve, cache and domains commands."""
 
 from __future__ import annotations
 
@@ -14,9 +14,7 @@ from ate.cache import Cache, CacheError, CachePolicy
 from ate.config import Config
 from ate.domains import DomainRule, DomainRules, load_rules
 from ate.extract import extract_result
-from ate.fetchers import CachedFetcher, CheckedFetcher, Fetcher, GovernedFetcher, HttpFetcher
-from ate.governor import Governor
-from ate.robots import RobotsChecker
+from ate.stack import build_fetcher, build_pair
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,6 +39,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch.add_argument("--ttl", type=float, help="seconds a fresh page stays cached")
 
+    serve = commands.add_parser("serve", help="run the HTTP API")
+    serve.add_argument("--host", default="127.0.0.1", help="address to listen on")
+    serve.add_argument("--port", type=int, default=8787, help="port to listen on")
+    serve.add_argument("--token", help="bearer token (better: set ATE_API_TOKEN)")
+    serve.add_argument(
+        "--allow-private", action="store_true", help="allow fetching loopback/private addresses"
+    )
+    serve.add_argument("--verbose", action="store_true", help="log every request to stderr")
+
     cache = commands.add_parser("cache", help="inspect or empty the cache")
     cache.add_argument("action", choices=["stats", "clear", "purge"])
 
@@ -54,6 +61,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "fetch":
         return _cmd_fetch(args)
+    if args.command == "serve":
+        return _cmd_serve(args)
     if args.command == "cache":
         return _cmd_cache(args)
     if args.command == "domains":
@@ -87,23 +96,6 @@ def _open_cache(config: Config, rules: DomainRules | None = None) -> Cache | Non
         return None
 
 
-def _build_fetcher(
-    config: Config, rules: DomainRules, cache: Cache | None, *, refresh: bool
-) -> Fetcher:
-    """cache -> governor (rules, robots.txt, pacing) -> block detection -> HTTP."""
-    http = HttpFetcher(config)
-    robots = None
-    if config.respect_robots:
-        # robots.txt goes through the cache too, so it is not re-downloaded on every run
-        source: Fetcher = CachedFetcher(http, cache) if cache is not None else http
-        robots = RobotsChecker(source, agent=config.robots_agent)
-    inner: Fetcher = CheckedFetcher(http) if config.detect_blocks else http
-    fetcher: Fetcher = GovernedFetcher(inner, Governor.from_config(config), rules, robots)
-    if cache is not None:
-        fetcher = CachedFetcher(fetcher, cache, refresh=refresh)
-    return fetcher
-
-
 def _cmd_fetch(args: argparse.Namespace) -> int:
     config = _load_config(
         {
@@ -122,7 +114,7 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         return 2
 
     cache = None if args.no_cache or not config.cache_enabled else _open_cache(config, rules)
-    fetcher = _build_fetcher(config, rules, cache, refresh=args.refresh)
+    fetcher = build_fetcher(config, rules, cache, refresh=args.refresh)
     try:
         result = fetcher.fetch(args.url)
     finally:
@@ -157,6 +149,57 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         if output:
             print(output)
     return 0 if result.ok and not empty_page else 1
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    from ate.api import ApiServer, is_loopback
+
+    config = _load_config({"api_token": args.token})
+    if config is None:
+        return 2
+    if args.allow_private:
+        config = dataclasses.replace(config, allow_private=True)
+    if not 0 <= args.port <= 65535:
+        print("ate: --port must be between 0 and 65535", file=sys.stderr)
+        return 2
+    if not is_loopback(args.host) and not config.api_token:
+        print(
+            "ate: listening beyond this machine needs a token; set ATE_API_TOKEN or use --token",
+            file=sys.stderr,
+        )
+        return 2
+    rules = _load_rules(config)
+    if rules is None:
+        return 2
+    cache = _open_cache(config, rules) if config.cache_enabled else None
+    fetcher, refreshing = build_pair(config, rules, cache, guard=True)
+    try:
+        server = ApiServer(
+            (args.host, args.port),
+            fetcher,
+            refreshing=refreshing,
+            cache=cache,
+            token=config.api_token,
+            verbose=args.verbose,
+        )
+    except OSError as exc:
+        print(f"ate: cannot listen on {args.host}:{args.port}: {exc}", file=sys.stderr)
+        if cache is not None:
+            cache.close()
+        return 1
+    host, port = server.server_address[:2]
+    auth = "token required" if config.api_token else "no token"
+    private = "private addresses allowed" if config.allow_private else "private addresses refused"
+    print(f"ate: listening on http://{host}:{port} ({auth}; {private})", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("ate: stopped", file=sys.stderr)
+    finally:
+        server.server_close()
+        if cache is not None:
+            cache.close()
+    return 0
 
 
 def _cmd_cache(args: argparse.Namespace) -> int:
