@@ -301,3 +301,17 @@ def test_to_dict_is_json_friendly():
     data = extract('<p><a href="https://a.com/x">x</a></p>').to_dict()
     assert data["links"] == [{"text": "x", "url": "https://a.com/x"}]
     json.dumps(data)
+
+
+def test_image_and_media_links_are_not_listed():
+    html = (
+        "<html><body><main><p>Read the "
+        "<a href='/report.pdf'>report</a>, see the <a href='/photo.JPG'>photo</a>, "
+        "the <a href='/clip.mp4'>clip</a> or the <a href='/about'>about page</a>."
+        "</p></main></body></html>"
+    )
+    page = extract(html, "https://example.com/")
+    assert [link.url for link in page.links] == [
+        "https://example.com/report.pdf",
+        "https://example.com/about",
+    ]

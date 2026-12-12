@@ -12,13 +12,14 @@ pacing, APIs where they exist, and an honest `blocked` status instead of fightin
 - Step 2: extractor. Raw HTML in, clean markdown plus metadata and links out.
 - Step 3: cache. Repeat requests are answered from a local SQLite file, not the web.
 - Step 4: governor. robots.txt, per-site pacing and back-off, and per-domain rules.
+- Step 7: MCP server (`ate mcp`) so Claude and other MCP clients can call Atë as a tool.
 - Step 6: HTTP API (`ate serve`) so Claude, a local LLM or any script can fetch through Atë.
 - Step 5: block detection. Challenge pages, captchas, access-denied and login walls, and
   empty JavaScript shells are reported as such instead of being passed off as content.
 
 Standard library only, no browser, light enough for Termux.
 
-Planned next: MCP wrapper, browser fetcher on a Linux machine.
+Planned next: browser fetcher on a Linux machine.
 
 ## Install (Termux Debian / Linux / Windows)
 
@@ -61,7 +62,7 @@ to keep the body and skip extraction.
 | --- | --- |
 | `markdown` | main content: headings, paragraphs, lists, tables, code, quotes, links |
 | `title`, `description`, `author`, `published`, `language`, `site_name`, `canonical_url` | page facts from meta tags |
-| `links` | links found in the main content, absolute and de-duplicated |
+| `links` | links found in the main content, absolute and de-duplicated (images and media are left out) |
 | `word_count` | words in the markdown |
 
 It drops scripts, styles, menus, headers/footers, hidden elements, cookie banners and
@@ -170,6 +171,29 @@ lifts that. The name is resolved by the check and again by the HTTP client, so k
 on a network you trust. The server keeps pacing state, so one site is never hit faster than
 its delay however many callers there are.
 
+## MCP server
+
+`ate mcp` speaks the Model Context Protocol over stdin/stdout, so an MCP client starts it
+itself; there is no port and no token. Tools: `fetch_page` (`url`, `max_chars` up to 100000
+with 20000 by default, `refresh`, `include_links`) and `cache_stats`. A blocked or empty page
+comes back as a tool error with the reason and a hint. Page text is labelled as untrusted web
+data. Like the API, it refuses private addresses unless you pass `--allow-private`.
+
+Claude Code:
+
+```
+claude mcp add ate -- /path/to/ate-venv/bin/ate mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`) and most other clients:
+
+```
+{ "mcpServers": { "ate": { "command": "/path/to/ate-venv/bin/ate", "args": ["mcp"] } } }
+```
+
+Use the full path to the `ate` script inside your virtualenv. Atë's `ATE_*` settings are read
+from the client's environment (add an `"env"` block to set them).
+
 ## Block detection
 
 Many sites answer a bot with HTTP 200 and a page that says "just a moment" or "verify you
@@ -224,6 +248,7 @@ src/ate/
   robots.py        robots.txt parser (RFC 9309) and per-site checker
   domains.py       per-domain rules file
   api.py           HTTP API server
+  mcp.py           MCP server over stdio
   stack.py         builds the fetcher chain for the CLI and API
   netguard.py      refuses non-public addresses for the API
   detect.py        block-page and empty-page classifier

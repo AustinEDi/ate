@@ -48,6 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--verbose", action="store_true", help="log every request to stderr")
 
+    mcp = commands.add_parser("mcp", help="run as an MCP server over stdio (for Claude etc.)")
+    mcp.add_argument(
+        "--allow-private", action="store_true", help="allow fetching loopback/private addresses"
+    )
+
     cache = commands.add_parser("cache", help="inspect or empty the cache")
     cache.add_argument("action", choices=["stats", "clear", "purge"])
 
@@ -63,6 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_fetch(args)
     if args.command == "serve":
         return _cmd_serve(args)
+    if args.command == "mcp":
+        return _cmd_mcp(args)
     if args.command == "cache":
         return _cmd_cache(args)
     if args.command == "domains":
@@ -197,6 +204,29 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         print("ate: stopped", file=sys.stderr)
     finally:
         server.server_close()
+        if cache is not None:
+            cache.close()
+    return 0
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    from ate.mcp import McpServer
+
+    config = _load_config({})
+    if config is None:
+        return 2
+    if args.allow_private:
+        config = dataclasses.replace(config, allow_private=True)
+    rules = _load_rules(config)
+    if rules is None:
+        return 2
+    cache = _open_cache(config, rules) if config.cache_enabled else None
+    fetcher, refreshing = build_pair(config, rules, cache, guard=True)
+    try:
+        McpServer(fetcher, refreshing=refreshing, cache=cache).serve(sys.stdin, sys.stdout)
+    except KeyboardInterrupt:
+        pass
+    finally:
         if cache is not None:
             cache.close()
     return 0

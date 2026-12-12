@@ -16,6 +16,19 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 from ate.models import FetchResult, FetchStatus
 
 MAX_LINKS = 500
+MEDIA_EXTENSIONS = (
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".bmp",
+    ".avif",
+    ".tif",
+    ".tiff",
+) + (".mp4", ".webm", ".mov", ".avi", ".mkv", ".mp3", ".wav", ".ogg", ".m4a", ".woff", ".woff2")
 
 VOID = frozenset(
     {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param"}
@@ -515,6 +528,8 @@ def _resolve(href: str, base_url: str) -> str | None:
         return None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
+    if parts.path.lower().endswith(MEDIA_EXTENSIONS):
+        return None  # a picture or a video is not a page to read
     if own and url == own:
         return None
     return url
