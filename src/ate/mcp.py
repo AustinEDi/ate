@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import IO, Any
 from urllib.parse import urlsplit
 
-from ate import __version__
+from ate._version import __version__
 from ate.cache import Cache, CacheError
 from ate.extract import extract_result
 from ate.fetchers import Fetcher

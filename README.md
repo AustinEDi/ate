@@ -12,6 +12,7 @@ pacing, APIs where they exist, and an honest `blocked` status instead of fightin
 - Step 2: extractor. Raw HTML in, clean markdown plus metadata and links out.
 - Step 3: cache. Repeat requests are answered from a local SQLite file, not the web.
 - Step 4: governor. robots.txt, per-site pacing and back-off, and per-domain rules.
+- Step 8: Python client (`Ate`, `AteClient`) and `ate batch` for many URLs at once.
 - Step 7: MCP server (`ate mcp`) so Claude and other MCP clients can call Atë as a tool.
 - Step 6: HTTP API (`ate serve`) so Claude, a local LLM or any script can fetch through Atë.
 - Step 5: block detection. Challenge pages, captchas, access-denied and login walls, and
@@ -171,6 +172,43 @@ lifts that. The name is resolved by the check and again by the HTTP client, so k
 on a network you trust. The server keeps pacing state, so one site is never hit faster than
 its delay however many callers there are.
 
+## Use from Python
+
+```python
+from ate import Ate, AteClient
+
+with Ate() as ate:  # Atë inside your program, no server needed
+    page = ate.fetch("https://example.com/")
+    if page.ok:
+        print(page.title, page.markdown)
+
+client = AteClient("http://127.0.0.1:8787", token="...")  # or a running `ate serve`
+pages = client.fetch_many(urls, workers=4)  # same order as `urls`
+```
+
+Both give `Fetched` objects: `ok`, `status`, `kind`, `markdown`, `title`, `page` (title,
+links, ...), `result` (the full `FetchResult`). A page that cannot be read never raises; check
+`ok`, or call `.require()` to raise `FetchFailedError` with the reason. `AteClient` raises
+`AteClientError` only when the server cannot be reached or rejects the call (wrong token, bad
+request). `AteClient` reads `ATE_URL` and `ATE_API_TOKEN` when you do not pass them.
+`fetch_many` never raises; a failed call becomes a `Fetched` with status `error`, kind `client`.
+
+`Ate()` uses the same settings, cache and domain rules as the CLI. Pass `guard=True` to refuse
+private addresses, as the API does.
+
+Pacing still applies: `fetch_many` overlaps different sites, but never sends two requests to one
+site at once, so 50 URLs on one site are spread out politely.
+
+### Batch from the shell
+
+```
+ate batch urls.txt > pages.jsonl          # one URL per line, # starts a comment
+cat urls.txt | ate batch - --workers 8 --max-chars 4000
+```
+
+One JSON object per line, in the order of the URLs (the same shape as `ate fetch --json`).
+Exit code 0 when every URL was read, 1 when any was not, 2 for a usage error. Up to 1000 URLs.
+
 ## MCP server
 
 `ate mcp` speaks the Model Context Protocol over stdin/stdout, so an MCP client starts it
@@ -247,6 +285,7 @@ src/ate/
   governor.py      per-site pacing, back-off, concurrency limit
   robots.py        robots.txt parser (RFC 9309) and per-site checker
   domains.py       per-domain rules file
+  client.py        Ate (in-process) and AteClient (HTTP) for Python programs
   api.py           HTTP API server
   mcp.py           MCP server over stdio
   stack.py         builds the fetcher chain for the CLI and API

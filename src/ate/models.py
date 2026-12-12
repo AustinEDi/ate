@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from typing import Any
 
@@ -53,3 +53,13 @@ class FetchResult:
         data = asdict(self)
         data["status"] = self.status.value
         return data
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FetchResult:
+        """The inverse of to_dict. Unknown keys are ignored, so newer servers still work."""
+        known = {f.name for f in fields(cls)}
+        values = {k: v for k, v in data.items() if k in known}
+        values["status"] = FetchStatus(values.get("status", "error"))
+        values.setdefault("url", "")
+        values.setdefault("tier", "")
+        return cls(**values)

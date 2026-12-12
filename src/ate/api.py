@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from ate import __version__
+from ate._version import __version__
 from ate.cache import Cache, CacheError
 from ate.extract import extract_result
 from ate.fetchers import Fetcher

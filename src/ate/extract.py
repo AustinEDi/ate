@@ -104,6 +104,21 @@ class Page:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Page:
+        """The inverse of to_dict. Unknown keys are ignored."""
+        names = ("title", "description", "author", "published", "language", "canonical_url")
+        values: dict[str, Any] = {k: str(data.get(k) or "") for k in names}
+        values["site_name"] = str(data.get("site_name") or "")
+        values["markdown"] = str(data.get("markdown") or "")
+        values["word_count"] = int(data.get("word_count") or 0)
+        links = [
+            Link(text=str(item.get("text", "")), url=str(item.get("url", "")))
+            for item in data.get("links") or []
+            if isinstance(item, dict)
+        ]
+        return cls(links=links, **values)
+
 
 # ---------------------------------------------------------------------------- tree
 

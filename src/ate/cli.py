@@ -9,7 +9,7 @@ import json
 import sys
 from collections.abc import Sequence
 
-from ate import __version__
+from ate._version import __version__
 from ate.cache import Cache, CacheError, CachePolicy
 from ate.config import Config
 from ate.domains import DomainRule, DomainRules, load_rules
@@ -48,6 +48,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--verbose", action="store_true", help="log every request to stderr")
 
+    batch = commands.add_parser("batch", help="fetch many URLs (one per line) as JSON lines")
+    batch.add_argument("source", help="a text file of URLs, or - to read them from stdin")
+    batch.add_argument("--workers", type=int, default=4, help="URLs fetched at once (max 16)")
+    batch.add_argument("--max-chars", type=int, default=0, help="cut each page's markdown")
+    batch.add_argument("--raw", action="store_true", help="keep raw bodies, skip extraction")
+    batch.add_argument("--refresh", action="store_true", help="skip cached copies")
+    batch.add_argument("--no-cache", action="store_true", help="do not read or write the cache")
+    batch.add_argument("--no-detect", action="store_true", help="skip block-page detection")
+
     mcp = commands.add_parser("mcp", help="run as an MCP server over stdio (for Claude etc.)")
     mcp.add_argument(
         "--allow-private", action="store_true", help="allow fetching loopback/private addresses"
@@ -70,6 +79,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_serve(args)
     if args.command == "mcp":
         return _cmd_mcp(args)
+    if args.command == "batch":
+        return _cmd_batch(args)
     if args.command == "cache":
         return _cmd_cache(args)
     if args.command == "domains":
@@ -207,6 +218,70 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         if cache is not None:
             cache.close()
     return 0
+
+
+MAX_BATCH = 1000
+
+
+def read_url_list(text: str) -> list[str]:
+    """One URL per line; blank lines and lines starting with # are skipped."""
+    urls = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            urls.append(line)
+    return urls
+
+
+def _cmd_batch(args: argparse.Namespace) -> int:
+    from ate.client import Ate
+
+    if not 1 <= args.workers <= 16 or args.max_chars < 0:
+        print("ate: --workers must be 1-16 and --max-chars 0 or more", file=sys.stderr)
+        return 2
+    try:
+        if args.source == "-":
+            text = sys.stdin.read()
+        else:
+            with open(args.source, encoding="utf-8") as handle:
+                text = handle.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"ate: cannot read {args.source}: {exc}", file=sys.stderr)
+        return 2
+    urls = read_url_list(text)
+    if not urls:
+        print("ate: no URLs found (one per line; # starts a comment)", file=sys.stderr)
+        return 2
+    if len(urls) > MAX_BATCH:
+        print(f"ate: {len(urls)} URLs is more than the limit of {MAX_BATCH}", file=sys.stderr)
+        return 2
+
+    config = _load_config({})
+    if config is None:
+        return 2
+    if args.no_detect:
+        config = dataclasses.replace(config, detect_blocks=False)
+    if args.no_cache:
+        config = dataclasses.replace(config, cache_enabled=False)
+    rules = _load_rules(config)
+    if rules is None:
+        return 2
+
+    counts: dict[str, int] = {}
+    with Ate(config, rules) as ate:
+        pages = ate.fetch_many(
+            urls,
+            workers=args.workers,
+            max_chars=args.max_chars,
+            raw=args.raw,
+            refresh=args.refresh,
+        )
+    for fetched in pages:
+        print(json.dumps(fetched.to_dict(), ensure_ascii=False))
+        counts[fetched.status] = counts.get(fetched.status, 0) + 1
+    summary = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
+    print(f"ate: {len(urls)} URLs: {summary}", file=sys.stderr)
+    return 0 if counts.get("ok") == len(urls) else 1
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
